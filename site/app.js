@@ -1,31 +1,19 @@
 import { plot, ink, points, elo, escape as esc } from './chart.js';
 
 const target = document.querySelector('#app');
-const sample = document.querySelector('#sample');
 const query = new URLSearchParams(location.search);
 // Telegram may provide launch data before its asynchronous SDK has loaded.
 // Only the public navigation parameter is used. It conveys no permissions.
 const fragment = new URLSearchParams(location.hash.slice(1));
-const launch =
-  /^(?:(guest|next|replay|removed)_)?(rating|game_(\d{1,14}))(?:_v(\d{1,14}))?(?:_([0-9a-f]{8}))?$/.exec(
-    query.get('tgWebAppStartParam') ||
-      fragment.get('tgWebAppStartParam') ||
-      new URLSearchParams(fragment.get('tgWebAppData') || '').get('start_param') ||
-      window.Telegram?.WebApp?.initDataUnsafe?.start_param ||
-      '',
-  );
-let mode = launch?.[1] || (query.get('demo') === 'guest' ? 'guest' : 'regular');
-const labels = {
-  regular: '4 игрока',
-  guest: 'с гостем',
-  next: '№21',
-  replay: 'пересчёт',
-  removed: 'удаление',
-};
-const special = () => mode !== 'regular' && mode !== 'guest';
-const cycle = launch?.[5] || 'default';
-let minVersion = Number(launch?.[4] || 0);
-const requested = launch?.[3] || query.get('game');
+const launch = /^(rating|game_(\d{1,14}))(?:_v(\d{1,14}))?$/.exec(
+  query.get('tgWebAppStartParam') ||
+    fragment.get('tgWebAppStartParam') ||
+    new URLSearchParams(fragment.get('tgWebAppData') || '').get('start_param') ||
+    window.Telegram?.WebApp?.initDataUnsafe?.start_param ||
+    '',
+);
+const minVersion = Number(launch?.[3] || 0);
+const requested = launch?.[2] || query.get('game');
 const initial = requested && /^\d{1,14}$/.test(requested) ? 'game/' + Number(requested) : 'rating';
 const icons = {
   rating: 'M3 19h18M5 15l5-6 4 3 6-8m-5 0h5v5',
@@ -34,7 +22,6 @@ const icons = {
   next: 'm9 6 6 6-6 6',
   back: 'M20 12H4m7-7-7 7 7 7',
   open: 'M5 19 19 5M6 5h13v13',
-  swap: 'M4 8h15l-4-4M20 16H5l4 4',
 };
 const names = { rating: 'Рейтинг', games: 'Партии', heroes: 'Герои' };
 const icon = (key, size = 19) =>
@@ -348,7 +335,6 @@ function render() {
   stopPlot = null;
   const hash = location.hash.slice(1);
   route = hash && !hash.includes('tgWebApp') ? hash : initial;
-  sample.href = special() ? '?#rating' : (mode === 'guest' ? '?' : '?demo=guest') + '#' + route;
   nativeBack();
   const [key, id] = route.split('/');
   const p = key === 'player' && data.players.find((p) => String(p.color) === id);
@@ -394,38 +380,22 @@ function render() {
   );
   document.title = target.querySelector('h1').textContent + ' · Dune Digital';
 }
-// Simulate Pages lag on the first opening of each new pair of demo links.
-// No private data is stored, just the last successfully loaded test cycle.
-function fixture(step) {
-  if (mode === 'next' && step < 2) {
-    try {
-      if (localStorage.getItem('demo.published') === cycle) return mode;
-    } catch {
-      /* Storage is optional in embedded browsers. */
-    }
-    return 'regular';
-  }
-  return mode;
-}
 async function load(step) {
   const token = ++attempt;
   clearTimeout(timer);
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(), 10000);
   try {
-    const source = fixture(step);
-    const response = await fetch(
-      (source === 'regular' ? 'demo' : source) +
-        '.json' +
-        (minVersion ? '?v=' + minVersion + '&try=' + step : ''),
-      { cache: 'no-store', signal: controller.signal },
-    );
+    const response = await fetch('stats.json' + (minVersion ? '?v=' + minVersion + '&try=' + step : ''), {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
     if (!response.ok) throw Error();
     const next = await response.json();
     if (token !== attempt) return;
     if (
       next.schema !== 1 ||
-      next.demo !== source ||
+      'demo' in next ||
       !Number.isSafeInteger(next.version) ||
       !Array.isArray(next.games) ||
       !Array.isArray(next.players) ||
@@ -434,7 +404,7 @@ async function load(step) {
       throw Error();
     data = next;
     active = data.players.filter((p) => !p.archived);
-    if (source !== mode || data.version < minVersion) {
+    if (data.version < minVersion) {
       const late = step >= 5;
       notice(
         requested && /^\d{1,14}$/.test(requested)
@@ -446,13 +416,6 @@ async function load(step) {
       if (!late) timer = setTimeout(() => load(step + 1), [1500, 2500, 4000, 7000, 10000][step]);
       return;
     }
-    if (mode === 'next') {
-      try {
-        localStorage.setItem('demo.published', cycle);
-      } catch {
-        /* Reopen with delay. */
-      }
-    }
     latestOnly = false;
     render();
   } catch {
@@ -462,38 +425,12 @@ async function load(step) {
     clearTimeout(deadline);
   }
 }
-// A sample switch replaces the query string in place. Traversal to a previous
-// entry with another query fires popstate without necessarily firing hashchange.
 window.addEventListener('popstate', () => {
   if (!data || (data.version < minVersion && !latestOnly)) return;
   if (Number.isInteger(history.state?.depth)) depth = history.state.depth;
   else history.replaceState({ depth: ++depth }, '');
-  if (!minVersion && !special()) {
-    const url = new URL(location.href);
-    url.searchParams.delete('tgWebAppStartParam');
-    if (mode === 'guest') url.searchParams.set('demo', 'guest');
-    else url.searchParams.delete('demo');
-    history.replaceState({ depth }, '', url);
-  }
   render();
   window.scrollTo(0, 0);
 });
-function sampleLabel() {
-  if (special()) sample.href = '?#rating';
-  sample.title = special() ? 'Вернуться к обычному демо' : 'Сменить тестовый состав';
-  sample.innerHTML = '<i></i><span>Демо · ' + labels[mode] + '</span>' + icon('swap', 15);
-}
-sample.addEventListener('click', (e) => {
-  if (!data || !route || e.metaKey || e.ctrlKey) return;
-  e.preventDefault();
-  mode = mode === 'regular' ? 'guest' : 'regular';
-  minVersion = 0;
-  data = null;
-  history.replaceState({ depth }, '', sample.href);
-  sampleLabel();
-  notice('Меняем состав', 'Загружаем статистику…');
-  load(0);
-});
 history.replaceState({ depth }, '');
-sampleLabel();
 load(0);

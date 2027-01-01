@@ -3,21 +3,14 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { points, elo } from '../site/chart.js';
 
-const allowed = [
-  'index.html',
-  'app.js',
-  'chart.js',
-  'style.css',
-  'seal.svg',
-  'horizon.svg',
-  'demo.json',
-  'guest.json',
-  'next.json',
-  'replay.json',
-  'removed.json',
-];
-test('only demo assets in Pages bundle', () => {
-  assert.deepEqual(readdirSync('site').sort(), allowed.sort());
+const allowed = ['index.html', 'app.js', 'chart.js', 'style.css', 'seal.svg', 'horizon.svg'];
+test('only interface assets tracked in site', () => {
+  assert.deepEqual(
+    readdirSync('site')
+      .filter((f) => f !== 'stats.json')
+      .sort(),
+    allowed.sort(),
+  );
 });
 
 function keys(value, fields) {
@@ -27,7 +20,7 @@ function heroes(table) {
   for (const hero of table) keys(hero, 'name games wins points place record share');
 }
 const roster = ['Vega', 'Orion', 'Mira', 'Altair'];
-const fixture = (name) => JSON.parse(readFileSync('site/' + name + '.json', 'utf8'));
+const fixture = (name) => JSON.parse(readFileSync('tests/fixtures/' + name + '.json', 'utf8'));
 const examples = {
   demo: [1, 20, '1076,94'],
   guest: [1, 20, '1077,61'],
@@ -115,4 +108,21 @@ test('a later member keeps earlier guest entries outside their curve', () => {
     ]),
     [1000, 1000, 1012, 1012],
   );
+});
+
+import { validate } from '../scripts/validate.mjs';
+test('publish only the checked read-only projection', () => {
+  for (const name of Object.keys(examples)) {
+    const d = fixture(name);
+    assert.throws(() => validate(d));
+    delete d.demo;
+    validate(d);
+    for (const obj of [d, d.games[0], d.games[0].rows[0], d.players[0], d.players[0].heroes[0]]) {
+      obj.author = 123;
+      assert.throws(() => validate(d));
+      delete obj.author;
+    }
+    d.players[0].elo += 0.1;
+    assert.throws(() => validate(d));
+  }
 });

@@ -3,7 +3,11 @@ const { chromium, webkit } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const base = process.argv[2] || 'http://127.0.0.1:4182/';
-const file = (name) => JSON.parse(fs.readFileSync('site/' + name + '.json', 'utf8'));
+const file = (name) => {
+  const d = JSON.parse(fs.readFileSync('tests/fixtures/' + name + '.json', 'utf8'));
+  delete d.demo;
+  return d;
+};
 const errors = [];
 async function layout(page, label) {
   const size = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
@@ -24,7 +28,16 @@ async function run(browser, engine) {
         fullPage: true,
       });
   };
+  let mode = 'demo';
+  let tries = 0,
+    offline = false;
+  await page.route(/stats\.json(\?|$)/, (r) => {
+    if (offline) return r.fulfill({ status: 503, body: 'offline' });
+    if (mode === 'waiting') return r.fulfill({ json: file(++tries === 1 ? 'demo' : 'next') });
+    return r.fulfill({ json: file(mode) });
+  });
   for (const width of [320, 390, 844, 1280]) {
+    mode = 'demo';
     const height = width === 844 ? 390 : width === 1280 ? 975 : 844;
     await page.setViewportSize({ width, height });
     await page.goto(base);
@@ -85,7 +98,8 @@ async function run(browser, engine) {
     await wait('.result');
     assert.equal(await text('h1'), 'Mira');
     assert.ok((await text('.elo')).includes('982,46'));
-    await click('#sample');
+    mode = 'guest';
+    await page.reload();
     await wait('.result');
     await page.waitForFunction(() =>
       document.querySelector('.result:nth-of-type(4)')?.textContent.includes('гость'),
@@ -100,9 +114,10 @@ async function run(browser, engine) {
     await shot('game-' + width);
     await click('#back');
     await wait('.historyRow');
-    assert.match(page.url(), /demo=guest/);
+    assert.equal(await at('#sample').count(), 0);
     console.log(engine, width, 'OK');
   }
+  mode = 'demo';
   await page.goto(base);
   await wait('.standing');
   for (const g of file('demo').games) {
@@ -154,12 +169,15 @@ async function run(browser, engine) {
     );
     await layout(page, mode);
   };
-  await launch('next_game_21_v2_abcd0123');
+  mode = 'waiting';
+  await launch('game_21_v2');
   await wait('.notice h2');
   assert.match(await text('.notice'), /№21 записана/);
   await shot('waiting');
   await checkCard('next');
   await shot('next');
+  assert.equal(tries, 2);
+  mode = 'next';
   const requests = [];
   const remember = (r) => {
     if (r.url().includes('.json')) requests.push(new URL(r.url()).pathname.split('/').pop());
@@ -167,17 +185,19 @@ async function run(browser, engine) {
   page.on('request', remember);
   await page.reload();
   await checkCard('next');
-  await launch('next_rating_v2_abcd0123');
+  await launch('rating_v2');
   await wait('.standing');
   assert.equal(await text('.standing strong'), '1073,91');
   page.off('request', remember);
-  assert.deepEqual(requests, ['next.json', 'next.json']);
-  await launch('replay_game_21_v3');
+  assert.deepEqual(requests, ['stats.json', 'stats.json']);
+  mode = 'replay';
+  await launch('game_21_v3');
   await checkCard('replay');
-  await launch('replay_rating_v3');
+  await launch('rating_v3');
   await wait('.standing');
   assert.equal(await text('.standing strong'), '1057,10');
-  await launch('removed_game_21_v4');
+  mode = 'removed';
+  await launch('game_21_v4');
   await wait('#browse');
   assert.match(await text('.notice'), /№21 недоступна/);
   assert.equal(await at('#retry').count(), 0);
@@ -186,18 +206,20 @@ async function run(browser, engine) {
   await wait('.historyRow');
   assert.equal(await at('.historyRow').count(), 20);
   assert.equal(await at('.historyRow').first().getAttribute('href'), '#game/20');
-  await launch('removed_rating_v4');
+  await launch('rating_v4');
   await wait('.standing');
   assert.equal(await text('.standing strong'), '1058,97');
-  await launch('next_rating_v2_1234abcd');
+  await launch('rating_v5');
   await wait('.notice h2');
   assert.match(await text('.notice'), /Обновляем рейтинг/);
   await click('#browse');
   await wait('.warning');
   assert.equal(await at('.historyRow').count(), 20);
-  await page.goto(base + '?tgWebAppStartParam=guest_game_20_v1');
+  mode = 'guest';
+  await launch('game_20_v1');
   await wait('.result');
-  assert.equal(await text('h1'), 'Mira');
+  assert.match(await at('.result').nth(2).innerText(), /гость/);
+  mode = 'demo';
   await page.goto(base + '?tgWebAppStartParam=game_999_v1');
   await wait('#browse');
   assert.match(await text('.notice'), /недоступна/);
@@ -206,26 +228,20 @@ async function run(browser, engine) {
   await page.goto(base + '#game/1');
   await wait('.measure');
   assert.equal(await text('.measure b'), '—');
-  const data = file('demo');
-  let tries = 0;
-  await page.route(/demo\.json(\?|$)/, (route) => route.fulfill({ json: { ...data, version: ++tries } }));
-  await page.goto(base + '?tgWebAppStartParam=game_20_v2');
-  await wait('.notice h2');
-  assert.match(await text('.notice'), /Обновляем/);
-  await wait('.result');
-  assert.equal(tries, 2);
-  await page.route(/guest\.json(\?|$)/, (route) => route.fulfill({ status: 503, body: 'offline' }));
-  await page.goto(base + '?demo=guest#game/20');
+  offline = true;
+  await launch('game_20_v1');
   await wait('#retry');
   assert.match(await text('.notice'), /не загрузилась/);
-  await page.unrouteAll();
+  offline = false;
   await click('#retry');
   await wait('.result');
   await page.route('https://telegram.org/**', (r) => r.fulfill({ body: '' }));
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(base + '#tgWebAppData=' + encodeURIComponent('start_param=replay_game_21_v3'));
+  mode = 'replay';
+  await page.goto(base + '#tgWebAppData=' + encodeURIComponent('start_param=game_21_v3'));
   await checkCard('replay');
-  await click('#sample');
+  mode = 'demo';
+  await launch('rating_v1');
   await wait('.standing');
   assert.equal(await text('.standing strong'), '1076,94');
   await page.addInitScript(() => {
@@ -264,11 +280,12 @@ async function run(browser, engine) {
     await wait('.standing');
     assert.equal(await page.evaluate(() => window.shown), false);
   };
+  mode = 'removed';
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     for (const [param, selector] of [
       ['game_20_v1', '.result'],
-      ['removed_game_21_v4', '#browse'],
+      ['game_21_v4', '#browse'],
     ]) {
       await launch(param);
       await wait(selector);
@@ -279,7 +296,8 @@ async function run(browser, engine) {
       await expectRoot();
       assert.equal(await page.evaluate(() => history.length), length);
     }
-    await launch('removed_game_21_v4');
+    mode = 'removed';
+    await launch('game_21_v4');
     await wait('#browse');
     await click('#browse');
     await wait('.historyRow');

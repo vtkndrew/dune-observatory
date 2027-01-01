@@ -121,7 +121,6 @@ small,
 }
 header,
 .brand,
-#sample,
 .eyebrow,
 nav,
 nav a,
@@ -150,21 +149,9 @@ header {
   gap: 10px;
   letter-spacing: -0.03em;
 }
-#sample {
-  gap: 9px;
-  min-height: 36px;
-  border: 1px solid #f7c88048;
-  border-radius: 20px;
-  padding: 0 12px;
-  color: var(--gold);
-  background: #f4c27809;
-  font-size: 13px;
-  font-weight: 500;
-}
 i {
   display: inline-block;
 }
-#sample i,
 .legend i {
   width: 7px;
   height: 7px;
@@ -697,12 +684,6 @@ select {
   .brand img {
     width: 29px;
     height: 29px;
-  }
-  #sample {
-    font-size: 12px;
-    gap: 6px;
-    padding: 0 10px;
-    min-height: 32px;
   }
   .banner {
     min-height: 146px;

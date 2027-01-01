@@ -1,12 +1,14 @@
-name: Test and deploy demo
+name: Observatory
 on:
   push:
     branches: [main]
+  repository_dispatch:
+    types: [publish-statistics]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: demo-pages
+  group: observatory-${{ github.event_name == 'push' && 'checks' || 'pages' }}
   cancel-in-progress: false
 jobs:
   test:
@@ -16,11 +18,31 @@ jobs:
         with:
           persist-credentials: false
       - run: npm test
+  build:
+    if: github.event_name != 'push'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact_id }}
+      draft: ${{ steps.assemble.outputs.draft }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate and stage public statistics
+        id: assemble
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/assemble.mjs
       - uses: actions/upload-pages-artifact@v4
+        id: upload
         with:
           path: site
+          retention-days: 1
   publish:
-    needs: test
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -31,3 +53,22 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+  cleanup:
+    needs: [build, publish]
+    if: always() && needs.build.outputs.artifact != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - name: Remove deployment archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.build.outputs.artifact }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT"
+      - name: Remove temporary draft after deployment
+        if: always() && needs.publish.result == 'success' && needs.build.outputs.draft != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT: ${{ needs.build.outputs.draft }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$DRAFT"
