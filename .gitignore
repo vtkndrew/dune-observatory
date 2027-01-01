@@ -1,0 +1,9 @@
+.qa/
+node_modules/
+.DS_Store
+*.log
+.env*
+*.sqlite*
+*.db
+test-results/
+playwright-report/
