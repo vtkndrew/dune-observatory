@@ -12,6 +12,9 @@ const allowed = [
   'horizon.svg',
   'demo.json',
   'guest.json',
+  'next.json',
+  'replay.json',
+  'removed.json',
 ];
 test('only demo assets in Pages bundle', () => {
   assert.deepEqual(readdirSync('site').sort(), allowed.sort());
@@ -24,11 +27,20 @@ function heroes(table) {
   for (const hero of table) keys(hero, 'name games wins points place record share');
 }
 const roster = ['Vega', 'Orion', 'Mira', 'Altair'];
-for (const name of ['demo', 'guest']) {
-  const d = JSON.parse(readFileSync('site/' + name + '.json', 'utf8'));
+const fixture = (name) => JSON.parse(readFileSync('site/' + name + '.json', 'utf8'));
+const examples = {
+  demo: [1, 20, '1076,94'],
+  guest: [1, 20, '1077,61'],
+  next: [2, 21, '1073,91'],
+  replay: [3, 21, '1057,10'],
+  removed: [4, 20, '1058,97'],
+};
+for (const [name, [version, count, rating]] of Object.entries(examples)) {
+  const d = fixture(name);
   test(name + ' · public field allowlist and fictional participants', () => {
     keys(d, 'schema version games players heroes demo');
-    assert.equal(d.demo, name === 'demo' ? 'regular' : 'guest');
+    assert.equal(d.demo, name === 'demo' ? 'regular' : name);
+    assert.equal(d.version, version);
     assert.equal(d.schema, 1);
     assert.deepEqual(
       d.players.map((p) => p.name),
@@ -72,16 +84,28 @@ for (const name of ['demo', 'guest']) {
         } else assert.equal(line[i], line[i + 1]);
       }
     }
-    assert.equal(elo(d.players[0].elo), name === 'demo' ? '1076,94' : '1077,61');
+    assert.equal(elo(d.players[0].elo), rating);
     assert.equal(
       d.heroes.reduce((n, h) => n + h.games, 0),
       d.players.reduce((n, p) => n + p.games, 0),
     );
-    assert.equal(d.games.length, 20);
-    assert.equal(d.games.at(-1).rows[0].resources[2], 0);
+    assert.equal(d.games.length, count);
+    assert.equal(d.games[19].rows[0].resources[2], 0);
     assert.ok(d.games.some((g) => g.rows.some((r) => r.resources.includes(null))));
   });
 }
+test('adding #21, correcting #19 and removing #21 preserve the earlier journal', () => {
+  const next = fixture('next').games,
+    replay = fixture('replay').games;
+  assert.deepEqual(next.slice(0, 20), fixture('demo').games);
+  assert.deepEqual(next.slice(0, 18), replay.slice(0, 18));
+  assert.notEqual(next[18].rows[0].name, replay[18].rows[0].name);
+  for (const i of [19, 20]) {
+    assert.equal(next[i].rows[0].name, replay[i].rows[0].name);
+    assert.notEqual(next[i].rows[0].elo, replay[i].rows[0].elo);
+  }
+  assert.deepEqual(replay.slice(0, 20), fixture('removed').games);
+});
 test('a later member keeps earlier guest entries outside their curve', () => {
   assert.deepEqual(
     points({ name: 'Visitor' }, [

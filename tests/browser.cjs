@@ -129,6 +129,72 @@ async function run(browser, engine) {
       ),
     );
   }
+  const launch = async (value) => page.goto(base + '?tgWebAppStartParam=' + value);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await launch('rating_v1');
+  await wait('.standing');
+  const checkCard = async (mode) => {
+    await wait('.result');
+    const game = file(mode).games.at(-1);
+    assert.equal(await text('h1'), game.rows[0].name);
+    const values = await at('.result .elo').allTextContents();
+    const elo = (n) => n.toFixed(2).replace('.', ',');
+    assert.deepEqual(
+      values,
+      game.rows.map(
+        (r) =>
+          elo(r.eloBefore) +
+          ' → ' +
+          elo(r.elo) +
+          ' (' +
+          (r.delta > 0 ? '+' : '−') +
+          elo(Math.abs(r.delta)) +
+          ')',
+      ),
+    );
+    await layout(page, mode);
+  };
+  await launch('next_game_21_v2_abcd0123');
+  await wait('.notice h2');
+  assert.match(await text('.notice'), /№21 записана/);
+  await shot('waiting');
+  await checkCard('next');
+  await shot('next');
+  const requests = [];
+  const remember = (r) => {
+    if (r.url().includes('.json')) requests.push(new URL(r.url()).pathname.split('/').pop());
+  };
+  page.on('request', remember);
+  await page.reload();
+  await checkCard('next');
+  await launch('next_rating_v2_abcd0123');
+  await wait('.standing');
+  assert.equal(await text('.standing strong'), '1073,91');
+  page.off('request', remember);
+  assert.deepEqual(requests, ['next.json', 'next.json']);
+  await launch('replay_game_21_v3');
+  await checkCard('replay');
+  await launch('replay_rating_v3');
+  await wait('.standing');
+  assert.equal(await text('.standing strong'), '1057,10');
+  await launch('removed_game_21_v4');
+  await wait('#browse');
+  assert.match(await text('.notice'), /№21 недоступна/);
+  assert.equal(await at('#retry').count(), 0);
+  await shot('removed');
+  await click('#browse');
+  await wait('.historyRow');
+  assert.equal(await at('.historyRow').count(), 20);
+  assert.equal(await at('.historyRow').first().getAttribute('href'), '#game/20');
+  await launch('removed_rating_v4');
+  await wait('.standing');
+  assert.equal(await text('.standing strong'), '1058,97');
+  await launch('next_rating_v2_1234abcd');
+  await wait('.notice h2');
+  assert.match(await text('.notice'), /Обновляем рейтинг/);
+  await click('#browse');
+  await wait('.warning');
+  assert.equal(await at('.historyRow').count(), 20);
   await page.goto(base + '?tgWebAppStartParam=guest_game_20_v1');
   await wait('.result');
   assert.equal(await text('h1'), 'Mira');
@@ -155,6 +221,13 @@ async function run(browser, engine) {
   await page.unrouteAll();
   await click('#retry');
   await wait('.result');
+  await page.route('https://telegram.org/**', (r) => r.fulfill({ body: '' }));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(base + '#tgWebAppData=' + encodeURIComponent('start_param=replay_game_21_v3'));
+  await checkCard('replay');
+  await click('#sample');
+  await wait('.standing');
+  assert.equal(await text('.standing strong'), '1076,94');
   await page.addInitScript(() => {
     window.Telegram = {
       WebApp: {
@@ -181,7 +254,6 @@ async function run(browser, engine) {
       },
     };
   });
-  await page.route('https://telegram.org/**', (r) => r.fulfill({ body: '' }));
   await page.goto(base + '#tgWebAppVersion=9.0');
   await wait('.result');
   assert.ok(await page.evaluate(() => window.ready && window.shown));
