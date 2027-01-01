@@ -74,9 +74,17 @@ let data,
   tg;
 const memory = { player: '', size: '', order: 'games', heroPlayer: '' };
 let depth = 0;
+// Going up from a direct link consumes the launch screen. Assigning location.hash
+// here would push a new entry, making the next Back reopen the same game.
+function replaceRoute(next) {
+  history.replaceState({ depth }, '', '#' + next);
+  render();
+  window.scrollTo(0, 0);
+}
 function back() {
-  if (depth > 0) history.back();
-  else location.hash = route?.startsWith('game/') ? 'games' : 'rating';
+  if (!route || route === 'rating') return;
+  if (depth > 0) return history.back();
+  replaceRoute(route.startsWith('game/') ? 'games' : 'rating');
 }
 function configure() {
   const api = window.Telegram?.WebApp;
@@ -332,8 +340,7 @@ function notice(title, msg, retry = false) {
       clearTimeout(timer);
       attempt++;
       latestOnly = data.version < minVersion;
-      if (location.hash === '#games') render();
-      else location.hash = 'games';
+      replaceRoute('games');
     };
 }
 function render() {

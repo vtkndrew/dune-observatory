@@ -254,11 +254,58 @@ async function run(browser, engine) {
       },
     };
   });
-  await page.goto(base + '#tgWebAppVersion=9.0');
-  await wait('.result');
-  assert.ok(await page.evaluate(() => window.ready && window.shown));
-  await page.evaluate(() => window.goBack());
-  await wait('.historyRow');
+  // Follow the Telegram arrow all the way to the close control. Checking only
+  // the first step misses a loop between the launch URL and the games list.
+  const nativeBack = async () => {
+    assert.ok(await page.evaluate(() => window.ready && window.shown));
+    await page.evaluate(() => window.goBack());
+  };
+  const expectRoot = async () => {
+    await wait('.standing');
+    assert.equal(await page.evaluate(() => window.shown), false);
+  };
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const [param, selector] of [
+      ['game_20_v1', '.result'],
+      ['removed_game_21_v4', '#browse'],
+    ]) {
+      await launch(param);
+      await wait(selector);
+      const length = await page.evaluate(() => history.length);
+      await nativeBack();
+      await wait('.historyRow');
+      await nativeBack();
+      await expectRoot();
+      assert.equal(await page.evaluate(() => history.length), length);
+    }
+    await launch('removed_game_21_v4');
+    await wait('#browse');
+    await click('#browse');
+    await wait('.historyRow');
+    await nativeBack();
+    await expectRoot();
+    // The in-page button and the native arrow must share the same history.
+    await page.goto(base + '#tgWebAppVersion=9.0');
+    await wait('.result');
+    await click('#back');
+    await wait('.historyRow');
+    await click('.historyRow');
+    await wait('.result');
+    await nativeBack();
+    await wait('.historyRow');
+    await nativeBack();
+    await expectRoot();
+    await click('.standing');
+    await wait('.metric');
+    await click('.historyRow');
+    await wait('.result');
+    await nativeBack();
+    await wait('.metric');
+    assert.equal(await text('h1'), 'Vega');
+    await nativeBack();
+    await expectRoot();
+  }
   await page.close();
 }
 (async () => {
